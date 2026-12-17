@@ -1,0 +1,91 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Background</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05040a}canvas{position:absolute;inset:0;width:100%;height:100%;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+// Moving backgrounds for the stream (owner 8 Dec: «جيب لي خلفيات كثيره متحركه», after a clip of a streamer with a
+// sakura picture behind the game). Only the looks the owner sent (9 Dec: «حقتي فقط الي انا مرسلهم لك لا تضيف من عندك»),
+// drawn in code so they stay light. One link: ?st=<name> picks the look, and each
+// look is in widgets/bg/<name>.js. It goes under everything in LIVE Studio and fills any size, portrait or landscape.
+</script>
+<script>
+(() => {
+  const LIST = ['sakura', 'nebula', 'bluecloud', 'moonfall', 'violet', 'sparkle'];
+  const q = new URLSearchParams(location.search), st = LIST.includes(q.get('st')) ? q.get('st') : 'sakura';
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  // the same picture every time (fixed seeds), so the stream looks the same each day
+  const rng = (s) => () => { s |= 0; s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+  // what every look gets: the size (U = 1 at 1080 on the short side), and a few drawing helpers
+  const A = window.BGA = {
+    ctx, q, W: 0, H: 0, U: 1, DPR: 1, rng, mk,
+    // a full-size picture drawn once for each size (sky, mountains, buildings…), shown with A.show()
+    layer(fn) { const c = mk(A.W * A.DPR, A.H * A.DPR), g = c.getContext('2d'); g.scale(A.DPR, A.DPR); fn(g); return c; },
+    show(c, x = 0, y = 0, w = A.W, h = A.H) { ctx.drawImage(c, x, y, w, h); },
+    // a soft round light: [stop, 'r,g,b', alpha] stops from the middle out
+    dot(r, stops) {
+      const c = mk(r * 2, r * 2), g = c.getContext('2d'), gr = g.createRadialGradient(r, r, 0, r, r, r);
+      for (const [s, rgb, a] of stops) gr.addColorStop(s, `rgba(${rgb},${a})`);
+      g.fillStyle = gr; g.fillRect(0, 0, r * 2, r * 2); return c;
+    },
+    stars(g, n, seed, maxY, big = 1) {
+      const r = rng(seed);
+      for (let i = 0; i < n; i++) { const s = (0.5 + r() * r() * 2.2) * A.U * big; g.globalAlpha = 0.25 + r() * 0.75; g.fillStyle = r() < 0.15 ? '#cfe0ff' : r() < 0.1 ? '#ffe3c4' : '#ffffff'; g.beginPath(); g.arc(r() * A.W, r() * maxY, s / 2, 0, 7); g.fill(); }
+      g.globalAlpha = 1;
+    },
+    twinkles(n, seed, maxY) { const r = rng(seed); return Array.from({ length: n }, () => [r() * A.W, r() * maxY, (0.8 + r() * 1.6) * A.U, r() * 6.3, 0.6 + r() * 1.8]); },
+    drawTwinkles(list, t, color = '#fff') { ctx.fillStyle = color; for (const [x, y, s, ph, sp] of list) { ctx.globalAlpha = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(t * sp + ph)); ctx.beginPath(); ctx.arc(x, y, s / 2, 0, 7); ctx.fill(); } ctx.globalAlpha = 1; },
+    moon(g, x, y, r, glow) {
+      let h = g.createRadialGradient(x, y, r * 0.9, x, y, r * 4.2); h.addColorStop(0, `rgba(${glow},.32)`); h.addColorStop(0.35, `rgba(${glow},.09)`); h.addColorStop(1, `rgba(${glow},0)`);
+      g.fillStyle = h; g.fillRect(x - r * 4.2, y - r * 4.2, r * 8.4, r * 8.4);
+      const m = g.createRadialGradient(x - r * 0.25, y - r * 0.25, r * 0.1, x, y, r); m.addColorStop(0, '#fffaf4'); m.addColorStop(0.8, '#ece5e6'); m.addColorStop(1, '#d6ccd2');
+      g.fillStyle = m; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+      const rr = rng(7); g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
+      for (let i = 0; i < 9; i++) { const a = rr() * 6.3, d = rr() * r * 0.75, s = r * (0.08 + rr() * 0.22); g.fillStyle = `rgba(150,130,145,${0.05 + rr() * 0.07})`; g.beginPath(); g.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d, s, s * (0.7 + rr() * 0.3), rr() * 3, 0, 7); g.fill(); }
+      g.restore();
+    },
+    // a line of hills or dunes: the height at each x from a few slow waves
+    ridge(seed, base, amp, waves = 4) { const r = rng(seed), w = Array.from({ length: waves }, (_, i) => [0.4 + r() * 1.6 * (i + 1), r() * 6.3, amp / (i + 1.3)]); return (x) => base - w.reduce((s, [f, p, a]) => s + Math.sin((x / A.W) * f * 3.1 + p) * a, 0) - amp * 0.4; },
+    // soft clouds: value noise added up at a few scales (0..1), for nebulas and mist
+    noise(seed) {
+      const r = rng(seed), P = new Float32Array(65536); for (let i = 0; i < 65536; i++) P[i] = r();
+      const at = (x, y) => P[((y & 255) << 8) | (x & 255)];
+      const n = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+      return (x, y, oct = 5) => { let s = 0, amp = 0.5, f = 1, tot = 0; for (let o = 0; o < oct; o++) { s += n(x * f, y * f) * amp; tot += amp; amp *= 0.5; f *= 2.03; } return s / tot; };
+    },
+    // a small picture made pixel by pixel (fn gives [r, g, b, a] from 0..1 coordinates), shown stretched and smooth
+    tex(w, h, fn) {
+      const c = mk(w, h), g = c.getContext('2d'), im = g.createImageData(w, h), d = im.data;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, gg, b, a] = fn(x / w, y / h), i = (y * w + x) * 4; d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; }
+      g.putImageData(im, 0, 0); return c;
+    },
+    // a picture flying slowly towards you without end: two copies, one growing out of the other
+    zoomLoop(c, t, speed, grow = 0.6, alpha = 1) {
+      for (let i = 0; i < 2; i++) {
+        const p = (t * speed + i * 0.5) % 1, s = 1 + p * grow, w = A.W * s, h = A.H * s;
+        ctx.globalAlpha = alpha * Math.sin(p * Math.PI); ctx.drawImage(c, (A.W - w) / 2, (A.H - h) / 2, w, h);
+      }
+      ctx.globalAlpha = 1;
+    },
+    // how many of something for this size: the same look at any size
+    count(n) { return Math.round(n * ((A.W * A.H) / (1080 * 1920 * A.U * A.U))); },
+  };
+  window.BG = { add(name, f) { if (name === st) start(f); } };
+  const start = (make) => {
+    const S = make(A);
+    const size = () => { A.W = innerWidth; A.H = innerHeight; A.U = Math.min(A.W, A.H) / 1080; A.DPR = Math.min(1.5, window.devicePixelRatio || 1); cv.width = Math.round(A.W * A.DPR); cv.height = Math.round(A.H * A.DPR); S.size(); };
+    let rt = 0; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(size, 150); });
+    size();
+    // 30 pictures a second are plenty for a slow background and cost half of 60 (owner: light on the streamer's PC)
+    let last = 0, drawn = -1e9;
+    const frame = (ts) => {
+      if (ts - drawn < 31) { requestAnimationFrame(frame); return; }
+      drawn = ts;
+      const t = ts / 1000, dt = Math.min(0.05, last ? t - last : 0.016); last = t;
+      ctx.setTransform(A.DPR, 0, 0, A.DPR, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      S.draw(t, dt); requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  };
+  const s = document.createElement('script'); s.src = `bg/${st}.js`; document.body.appendChild(s);
+})();
+</script></body></html>
